@@ -6,6 +6,7 @@ license = "MIT"
 repository = "https://github.com/jonathandw743/iter_variants"
 homepage = "https://github.com/jonathandw743/iter_variants"
 description = "A way to iterate over all variants of a rust struct/enum"
+keywords = ["enum", "enumerate"]
 
 [dependencies]
 iter_variants_derive = { path = "derive", version = "0.2.0" }
