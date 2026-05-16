@@ -28,7 +28,7 @@ fn do_fields(fields: &Fields, ident: pm2::TokenStream) -> pm2::TokenStream {
                     }
                 }
                 result = quote! {
-                    <#ty as IterVariants>::iter_variants(|#v| #result)
+                    <#ty as IterVariants>::try_iter_variants(|#v| #result)
                 };
             }
             result
@@ -60,7 +60,7 @@ fn do_fields(fields: &Fields, ident: pm2::TokenStream) -> pm2::TokenStream {
                     }
                 }
                 result = quote! {
-                    <#ty as IterVariants>::iter_variants(|#ident| #result)
+                    <#ty as IterVariants>::try_iter_variants(|#ident| #result)
                 }
             }
             result
@@ -110,10 +110,13 @@ pub fn iter_variants_derive(input: pm::TokenStream) -> pm::TokenStream {
             });
 
             quote! {
-                #(#arms;)*
+                #(#arms?;)*
             }
         }
-        Data::Struct(data_struct) => do_fields(&data_struct.fields, quote! { #ident }),
+        Data::Struct(data_struct) => {
+            let code = do_fields(&data_struct.fields, quote! { #ident });
+            quote! { #code?; }
+        },
         _ => syn::Error::new_spanned(&ident, "`IterVariants` can only be derived for enums or structs")
             .to_compile_error(),
     };
@@ -129,6 +132,7 @@ pub fn iter_variants_derive(input: pm::TokenStream) -> pm::TokenStream {
         _ => unreachable!(),
     };
 
+    let cf = quote! { ::core::ops::ControlFlow };
     let (implg, typeg, where_clause) = input.generics.split_for_impl();
     let where_clause = where_clause.map(|w| &w.predicates);
     let expanded = quote! {
@@ -139,8 +143,9 @@ pub fn iter_variants_derive(input: pm::TokenStream) -> pm::TokenStream {
         {
             type IterVariantsInput = Self;
             #[allow(unused_mut)]
-            fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+            fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> #cf<()>>(mut f: F) -> #cf<()> {
                 #output
+                #cf::Continue(())
             }
 
             fn iter_variants_count() -> usize {

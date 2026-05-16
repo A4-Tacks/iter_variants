@@ -3,6 +3,7 @@
 use core::{
     marker::{PhantomData, PhantomPinned},
     num::*,
+    ops::ControlFlow,
 };
 
 extern crate alloc;
@@ -44,10 +45,11 @@ macro_rules! impl_iter_variants_tuple {
         {
             type IterVariantsInput = ($(<$t as IterVariants>::IterVariantsInput,)*);
 
-            fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+            fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
                 impl_iter_variants_tuple!(@expr {
-                    f(($($t,)*))
+                    f(($($t,)*))?;
                 } $($t)*);
+                ControlFlow::Continue(())
             }
 
             fn iter_variants_count() -> usize {
@@ -63,9 +65,10 @@ macro_rules! impl_iter_variants_tuple {
     (@expr $b:block $f:ident $($t:ident)*) => {
         impl_iter_variants_tuple!(@expr {
             #[allow(non_snake_case)]
-            $f::iter_variants(|$f| {
+            $f::try_iter_variants(|$f| {
                 $b
-            })
+                ControlFlow::Continue(())
+            })?;
         } $($t)*);
     };
     (@count {$b:expr}) => {
@@ -110,7 +113,37 @@ pub trait IterVariants {
     ///     Some((true, true))
     /// ]);
     /// ```
-    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(f: F);
+    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+        let _ = Self::try_iter_variants(|variant| {
+            f(variant);
+            ControlFlow::Continue(())
+        });
+    }
+
+    /// Iterate each variant, if [`ControlFlow::Break`] is returned, stop
+    ///
+    /// Calls the provided function on all variants of `Self` to any depth.
+    ///
+    /// # Examples
+    /// ```
+    /// use iter_variants::IterVariants;
+    /// use core::ops::ControlFlow;
+    /// let mut vec = vec![];
+    /// Option::<(bool, bool)>::try_iter_variants(|value| {
+    ///     vec.push(value);
+    ///     if matches!(value, Some((true, _))) {
+    ///         ControlFlow::Break(())
+    ///     } else {
+    ///         ControlFlow::Continue(())
+    ///     }
+    /// });
+    /// assert_eq!(vec, [
+    ///     None,
+    ///     Some((false, false)),
+    ///     Some((true, false)),
+    /// ]);
+    /// ```
+    fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(f: F) -> ControlFlow<()>;
 
     /// Collect each variant into a `Vec`
     ///
@@ -152,8 +185,8 @@ pub trait IterVariants {
 
 impl<T: IterVariants> IterVariants for Wrapping<T> {
     type IterVariantsInput = Wrapping<T::IterVariantsInput>;
-    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
-        T::iter_variants(|value| f(Wrapping(value)));
+    fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
+        T::try_iter_variants(|value| f(Wrapping(value)))
     }
 
     fn iter_variants_count() -> usize {
@@ -162,7 +195,7 @@ impl<T: IterVariants> IterVariants for Wrapping<T> {
 }
 impl<T: ?Sized> IterVariants for PhantomData<T> {
     type IterVariantsInput = Self;
-    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+    fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
         f(PhantomData)
     }
     fn iter_variants_count() -> usize {
@@ -171,7 +204,7 @@ impl<T: ?Sized> IterVariants for PhantomData<T> {
 }
 impl IterVariants for PhantomPinned {
     type IterVariantsInput = Self;
-    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+    fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
         f(PhantomPinned)
     }
     fn iter_variants_count() -> usize {
@@ -180,9 +213,10 @@ impl IterVariants for PhantomPinned {
 }
 impl IterVariants for bool {
     type IterVariantsInput = Self;
-    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
-        f(false);
-        f(true);
+    fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
+        f(false)?;
+        f(true)?;
+        ControlFlow::Continue(())
     }
 
     fn iter_variants_count() -> usize {
@@ -195,9 +229,9 @@ where
     <T as IterVariants>::IterVariantsInput: IterVariants,
 {
     type IterVariantsInput = Option<<T as IterVariants>::IterVariantsInput>;
-    fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
-        f(None);
-        T::iter_variants(|v| f(Some(v)));
+    fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
+        f(None)?;
+        T::try_iter_variants(|v| f(Some(v)))
     }
 
     fn iter_variants_count() -> usize {
@@ -209,10 +243,11 @@ macro_rules! impl_iter_variants_for_primitives {
     ( $t:ty ) => {
         impl IterVariants for $t {
             type IterVariantsInput = Self;
-            fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+            fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
                 for i in <$t>::MIN..=<$t>::MAX {
-                    f(i);
+                    f(i)?;
                 }
+                ControlFlow::Continue(())
             }
 
             fn iter_variants_count() -> usize {
@@ -227,12 +262,13 @@ macro_rules! impl_iter_variants_for_nonzeros {
     ( $prim:ty, $t:ty ) => {
         impl IterVariants for $t {
             type IterVariantsInput = Self;
-            fn iter_variants<F: FnMut(Self::IterVariantsInput)>(mut f: F) {
+            fn try_iter_variants<F: FnMut(Self::IterVariantsInput) -> ControlFlow<()>>(mut f: F) -> ControlFlow<()> {
                 for i in <$prim>::MIN..=<$prim>::MAX {
                     if let Some(i) = <$t>::new(i) {
-                        f(i);
+                        f(i)?;
                     }
                 }
+                ControlFlow::Continue(())
             }
 
             fn iter_variants_count() -> usize {
